@@ -70,7 +70,7 @@ import {
     toLocation,
 } from './lib/redirects'
 import { SESSION_HINT_COOKIE } from './lib/session-hint'
-import { indexNowKeyFileResponse } from './lib/indexnow'
+import { CRON_HOST_HEADER, indexNowKeyFileResponse } from './lib/indexnow'
 import { logSystemEvent, type SystemLogDb } from './lib/system-log'
 
 type D1Stmt = {
@@ -580,8 +580,9 @@ const worker = {
             try {
                 const res: Response = await handler.fetch(new Request(`${baseUrl}/api/cron/automation/?job=${job}&ms=${ms}`, {
                     method: 'POST',
-                    // An in-process Request has no Host header: name the site (the IndexNow job checks it)
-                    headers: { Authorization: `Bearer ${env.CRON_SECRET}`, 'x-forwarded-host': new URL(baseUrl).host },
+                    // An in-process Request has no Host header: name the site (the IndexNow job checks it). Not in
+                    // x-forwarded-host: OpenNext overwrites that one with the missing Host ("undefined")
+                    headers: { Authorization: `Bearer ${env.CRON_SECRET}`, [CRON_HOST_HEADER]: new URL(baseUrl).host },
                 }), env, ctx)
                 const text = await res.text()
                 console.log(`[cron] automation ${job} ${res.status}: ${text.slice(0, 300)}`)

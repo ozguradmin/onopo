@@ -74,6 +74,18 @@ export function isIndexNowHost(host: string | null | undefined, nodeEnv?: string
     return PRODUCTION_HOSTS.has(String(host || '').toLowerCase())
 }
 
+/**
+ * The cron calls /api/cron/automation in-process, on a Request without a Host header, and names the site in this
+ * header. x-forwarded-host cannot carry it: OpenNext's edge converter overwrites it with the Host header, which
+ * is missing there, so the route read the text "undefined" and the sweep skipped itself every night until 2026-12-27.
+ */
+export const CRON_HOST_HEADER = 'x-cron-host'
+
+/** The host the cron named, else the one in the request URL. */
+export function cronSiteHost(headers: { get(name: string): string | null }, urlHost: string): string {
+    return headers.get(CRON_HOST_HEADER)?.trim() || urlHost
+}
+
 /** Whether submissions may be sent: a valid key, the production host and not a development build. */
 export function indexNowEnabled(gate: IndexNowGate): boolean {
     return isValidIndexNowKey(gate.key) && isIndexNowHost(gate.host, gate.nodeEnv)

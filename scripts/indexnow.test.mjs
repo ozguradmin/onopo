@@ -20,7 +20,7 @@ registerHooks({
         if (specifier.endsWith('.open-next/worker.js')) return { url: FAKE_OPEN_NEXT, shortCircuit: true }
         let spec = specifier.startsWith('@/') ? new URL(specifier.slice(2), ROOT).href : specifier
         if ((spec.startsWith('.') || spec.startsWith('file:')) && !/\.[cm]?[jt]sx?$/.test(spec)) {
-            for (const ext of ['.ts', '.tsx', '/index.ts']) {
+            for (const ext of ['.ts', '.tsx', '/index.ts', '.js']) {
                 const url = new URL(spec + ext, context.parentURL)
                 if (existsSync(fileURLToPath(url))) return next(url.href, context)
             }
@@ -385,4 +385,32 @@ test('cron: the IndexNow step runs after the review e-mails, and its failure doe
     const rows = workerDb.raw.prepare("SELECT source, ref FROM system_logs WHERE source = 'cron'").all().map(r => ({ ...r }))
     assert.deepEqual(rows, [{ source: 'cron', ref: 'indexnow' }])
     automationStatus = 200
+})
+
+test('cron: the site host reaches the IndexNow job through the real OpenNext converter (x-forwarded-host does not)', async () => {
+    const { default: edge } = await import('@opennextjs/aws/overrides/converters/edge.js')
+    globalThis.__dangerous_ON_edge_converter_returns_request = true
+    const plainNext = globalThis.__next
+    const hosts = []
+    globalThis.__next = async (request, env, c) => {
+        const internalEvent = await edge.convertFrom(request)
+        // The bug (every night until 2026-12-27): no Host header in-process, so OpenNext writes "undefined"
+        const seen = await edge.convertTo({ internalEvent, isISR: false })
+        const url = new URL(request.url)
+        if (url.searchParams.get('job') === 'indexnow') {
+            assert.equal(seen.headers.get('x-forwarded-host'), 'undefined')
+            hosts.push(ix.cronSiteHost(seen.headers, 'localhost'))
+        }
+        return plainNext(request, env, c)
+    }
+    try {
+        await worker.scheduled({ cron: '0 7 * * *' }, workerEnv, ctx)
+    } finally {
+        globalThis.__next = plainNext
+        delete globalThis.__dangerous_ON_edge_converter_returns_request
+    }
+    assert.deepEqual(hosts, ['onopostore.com'])
+    assert.equal(ix.indexNowEnabled({ key: KEY, host: hosts[0], nodeEnv: 'production' }), true)
+    // Without the header: the request URL's host, so a local build stays off
+    assert.equal(ix.cronSiteHost(new Headers(), '127.0.0.1'), '127.0.0.1')
 })
